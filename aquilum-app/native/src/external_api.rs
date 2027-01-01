@@ -138,6 +138,7 @@ mod tests {
         let tools = listed["result"]["tools"].as_array().unwrap();
         assert!(tools.len() > 5);
         assert!(tools.iter().any(|tool| tool["name"] == "import_image"));
+        assert!(tools.iter().any(|tool| tool["name"] == "export_image"));
         let refused = ask("sync_status", "{}");
         assert_eq!(refused["ok"], false, "без включённого доступа API ответил");
 
@@ -149,6 +150,33 @@ mod tests {
         core.settings.update_config(config).unwrap();
         let imported = ask("import_image", &json!({ "name": "a.png", "path": "content://app/a", "workspace": vault }).to_string());
         assert_eq!(imported["result"]["path"], "Files/a.png", "{imported}");
+        unregister(&core);
+        core.shutdown();
+    }
+
+    #[test]
+    fn export_image_returns_a_local_path_without_bytes() {
+        let dir = tempdir().unwrap();
+        let data = dir.path().join("data");
+        let vault = dir.path().join("vault");
+        std::fs::create_dir_all(&data).unwrap();
+        std::fs::create_dir_all(&vault).unwrap();
+        let image = vault.join("схема.png");
+        std::fs::write(&image, b"\x89PNG\r\n\x1a\n").unwrap();
+        prepare_for_ui();
+        let core = open(&data);
+        core.ui_state.resolve_workspace(&vault.to_string_lossy(), 0).unwrap();
+        core.search.prepare(&vault.to_string_lossy()).unwrap();
+        let mut config = core.settings.get_config();
+        config.mcp.apps = true;
+        core.settings.update_config(config).unwrap();
+        register(&core);
+        let reply: Value = serde_json::from_str(&call(&data, "export_image", &json!({ "path": "схема.png" }).to_string(), &mut |_| Err(std::io::Error::other("content")))).unwrap();
+        assert_eq!(reply["ok"], true, "{reply}");
+        assert_eq!(reply["result"]["path"], "схема.png");
+        assert_eq!(std::fs::read(reply["result"]["file"].as_str().unwrap()).unwrap(), b"\x89PNG\r\n\x1a\n");
+        assert!(reply["result"].get("bytes").is_none());
+        assert!(reply["result"].get("data").is_none());
         unregister(&core);
         core.shutdown();
     }
